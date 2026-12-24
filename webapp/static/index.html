@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aria</title>
+<style>
+:root{--bg:#eef1fb;--ink:#1c2150;--soft:#dce1f6;--blue:#3b46d6;--rec:#c8275a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141735;--ink:#eceeff;--soft:#242957;--blue:#8a93ff;--rec:#ff6b97;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Segoe UI",system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+header,main,footer{width:100%;max-width:640px;margin:0 auto;padding:20px}
+h1{margin:0;font:600 2rem Georgia,serif}
+main{flex:1}
+.msg{margin:0 0 14px;padding:12px 16px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.you{background:var(--soft);margin-left:15%;border-bottom-right-radius:4px}
+.aria{border-left:3px solid var(--blue);border-radius:0}
+footer{position:sticky;bottom:0;background:var(--bg);text-align:center}
+button{width:96px;height:96px;border-radius:50%;border:0;background:var(--blue);color:var(--bg);font:600 1.05rem inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+button.on{background:var(--rec);box-shadow:0 0 0 10px color-mix(in srgb,var(--rec) 25%,transparent)}
+button:disabled{opacity:.5;cursor:wait}
+audio{width:100%;margin-top:8px}
+</style>
+</head>
+<body>
+<header><h1>Aria</h1></header>
+<main id="log" aria-live="polite"></main>
+<footer>
+  <button id="btn">Talk</button>
+  <p id="status">Press Talk and ask about your email, Notion or the web.</p>
+  <audio id="player" controls hidden></audio>
+</footer>
+<script>
+const btn = document.getElementById("btn");
+const statusText = document.getElementById("status");
+const log = document.getElementById("log");
+const player = document.getElementById("player");
+let recorder;
+
+function add(cls, text) {
+  const p = document.createElement("p");
+  p.className = "msg " + cls;
+  p.textContent = text;
+  log.appendChild(p);
+  p.scrollIntoView({ block: "end" });
+}
+
+btn.onclick = async () => {
+  if (recorder && recorder.state === "recording") {
+    recorder.stop();
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    statusText.textContent = "Microphone blocked. Allow it in the address bar, then try again.";
+    return;
+  }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    send(new Blob(chunks, { type: recorder.mimeType }));
+  };
+  recorder.start();
+  player.pause();
+  btn.textContent = "Stop";
+  btn.classList.add("on");
+  statusText.textContent = "Listening. Press Stop when you finish.";
+};
+
+async function send(blob) {
+  btn.classList.remove("on");
+  btn.textContent = "Talk";
+  btn.disabled = true;
+  statusText.textContent = "Working on it…";
+  const form = new FormData();
+  form.append("audio", blob, blob.type.includes("mp4") ? "clip.mp4" : "clip.webm");
+  try {
+    const res = await fetch("/api/voice", { method: "POST", body: form, headers: { "X-Aria": "1" } });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Server error. Check the terminal.");
+    }
+    const data = await res.json();
+    add("you", data.transcript);
+    add("aria", data.reply);
+    if (data.audio) {
+      player.src = "data:audio/wav;base64," + data.audio;
+      player.hidden = false;
+      player.play().catch(() => {});
+    }
+    statusText.textContent = "Press Talk to ask something else.";
+  } catch (e) {
+    statusText.textContent = e.message;
+  }
+  btn.disabled = false;
+}
+</script>
+</body>
+</html>
